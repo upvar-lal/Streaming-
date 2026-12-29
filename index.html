@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>JosefPlay</title>
+<meta name="description" content="Assista Amigos de Josef, a série animada criada pelo Vitor.">
+<meta name="theme-color" content="#120a2e">
+<meta property="og:title" content="JosefPlay — Amigos de Josef">
+<meta property="og:description" content="A série animada criada pelo Vitor.">
+<meta property="og:image" content="https://upvar-lal.github.io/Streaming-/img/banner.jpg">
+<link rel="icon" href="img/icone-64.png">
+<link rel="apple-touch-icon" href="img/icone-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header id="topo">
+  <a class="marca" href="#/"><img src="img/icone-64.png" alt="" width="36" height="36"><span>Josef<b>Play</b></span></a>
+  <nav aria-label="Seções">
+    <a href="#/" data-aba="inicio">Início</a>
+    <a href="#/series" data-aba="series">Séries</a>
+    <a href="#/filmes" data-aba="filmes">Filmes</a>
+  </nav>
+  <input id="busca" type="search" placeholder="Buscar…" aria-label="Buscar série, filme ou episódio">
+  <button id="btn-add" class="botao" type="button">＋ Adicionar</button>
+</header>
+
+<main id="tela"></main>
+
+<footer>
+  <p>JosefPlay · <em>Amigos de Josef</em> foi criada por Vitor.</p>
+  <p id="espaco"></p>
+</footer>
+
+<section id="player" hidden aria-label="Reprodutor">
+  <div class="p-barra p-cima">
+    <button type="button" id="p-voltar" class="botao fantasma">← Voltar</button>
+    <div id="p-titulo"></div>
+  </div>
+  <div id="p-palco"></div>
+  <div class="p-barra p-baixo">
+    <button type="button" id="p-ant" class="botao fantasma">⏮ Anterior</button>
+    <button type="button" id="p-leg" class="botao fantasma"></button>
+    <button type="button" id="p-prox" class="botao fantasma">Próximo ⏭</button>
+  </div>
+</section>
+
+<dialog id="formulario">
+  <form id="form" novalidate>
+    <h2 id="f-cabeca">Adicionar</h2>
+    <p class="nota">O que você adicionar aqui fica salvo <b>só neste aparelho</b>, neste navegador. Não vai para o site.</p>
+    <fieldset class="tipos">
+      <legend>O que é?</legend>
+      <label><input type="radio" name="tipo" value="filme" checked> Filme</label>
+      <label><input type="radio" name="tipo" value="serie"> Série</label>
+    </fieldset>
+    <label>Nome<input name="titulo" autocomplete="off" maxlength="120"></label>
+    <label>Sobre o que é <small>(opcional)</small><textarea name="descricao" rows="2" maxlength="600"></textarea></label>
+    <label>Capa <small>(opcional, uma imagem)</small><input type="file" name="capa" accept="image/*"></label>
+    <div id="f-lista"></div>
+    <label>Vídeos do aparelho <small>(MP4 ou WebM; numa série, cada arquivo é um episódio)</small><input type="file" name="videos" accept="video/*,.mp4,.webm,.m4v,.mov,.mkv" multiple></label>
+    <label>ou links <small>(um por linha: YouTube, Google Drive ou .mp4. Pode escrever “Nome | link”)</small><textarea name="links" rows="3" placeholder="https://…"></textarea></label>
+    <label>Legendas <small>(opcional, .srt ou .vtt, com o mesmo nome do vídeo)</small><input type="file" name="legendas" accept=".srt,.vtt" multiple></label>
+    <p id="f-aviso" role="status"></p>
+    <div class="acoes">
+      <button type="button" class="botao fantasma" id="f-cancelar">Cancelar</button>
+      <button type="submit" class="botao" id="f-salvar">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="catalogo.js"></script>
+<script src="legendas.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

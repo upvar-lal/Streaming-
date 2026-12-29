@@ -1,0 +1,31 @@
+JosefPlay — o streaming da série Amigos de Josef
+=================================================
+
+SITE (o jeito mais fácil, funciona no celular e no computador)
+  https://upvar-lal.github.io/Streaming-/
+  No celular, abra o site e use "Adicionar à tela inicial": ele vira um ícone, como um app.
+
+COMO ABRIR O ZIP
+  1. Descompacte o zip inteiro (não abra de dentro dele).
+  2. No computador, abra o arquivo index.html no Chrome, Edge ou Firefox.
+  Este zip pequeno não traz os vídeos: os episódios vêm do site, então precisa de internet.
+  Para assistir sem internet, baixe o zip completo (com a pasta videos/):
+  https://github.com/upvar-lal/Streaming-/archive/refs/heads/main.zip
+
+COLOCAR OUTRAS SÉRIES E FILMES (só no seu aparelho)
+  Toque em "＋ Adicionar", escolha Filme ou Série e:
+    - escolha os vídeos do aparelho (MP4 ou WebM), ou
+    - cole links do YouTube, do Google Drive ou de um arquivo .mp4.
+  Fica salvo no navegador daquele aparelho. Se você limpar os dados do navegador, some,
+  então guarde os arquivos originais.
+  Vídeos do YouTube podem não abrir quando o index.html é aberto direto do zip; no site abrem.
+
+COLOCAR UMA SÉRIE OU FILME NO SITE, PARA TODO MUNDO
+  1. No GitHub, abra o repositório Streaming- e envie o vídeo para a pasta videos/.
+     (Pela página do GitHub o limite é 25 MB por arquivo. Com o GitHub Desktop vai até 100 MB.
+      O site inteiro deve ficar abaixo de 1 GB.)
+  2. Edite o arquivo catalogo.js: no começo dele tem um exemplo para copiar.
+  3. Espere uns minutos e atualize o site.
+
+  O site é público: publique só o que é seu ou que você tem permissão para publicar.
+  Filme ou série dos outros, deixe só no seu aparelho.
