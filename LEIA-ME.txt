@@ -12,26 +12,30 @@ COMO ABRIR O ZIP
   Para assistir sem internet, baixe o zip completo (com a pasta videos/):
   https://github.com/upvar-lal/Streaming-/archive/refs/heads/main.zip
 
-ÁREA DO ADMINISTRADOR (adicionar séries, filmes e episódios)
-  Só o administrador vê o botão "＋ Adicionar". Quem visita o site só assiste.
+ÁREA DO ADMINISTRADOR (só o dono do site)
+  Quem visita o site só assiste: não aparece nenhum botão de administrador.
 
-  Primeira vez em cada aparelho:
-    1. Toque em "🔒 Admin" e no link "Abra a página da chave no GitHub".
-    2. Em "Repository access", escolha "Only select repositories" e marque Streaming-.
-    3. Toque em "Generate token" e copie a chave (o GitHub só mostra uma vez).
-    4. Cole a chave no site e crie uma senha de pelo menos 6 letras ou números.
-  Depois disso, naquele aparelho, é só a senha.
+  Para entrar (só na primeira vez em cada aparelho):
+    1. Abra  https://upvar-lal.github.io/Streaming-/#/admin
+    2. Digite a sua senha.
+  Pronto: o aparelho fica lembrando. Daí em diante é só abrir o site normal.
 
   Publicar:
     - "＋ Adicionar" cria uma série ou um filme.
     - Dentro de "Amigos de Josef", "＋ Adicionar episódio" coloca episódios novos.
-    - Aparece para todo mundo em alguns minutos.
-    - Cada vídeo pode ter até 80 MB (MP4 ou WebM). Links do YouTube e do Drive não ocupam espaço.
-    - O site inteiro deve ficar abaixo de 1 GB (hoje usa cerca de 200 MB).
+    - Aparece para todo mundo na hora.
+    - Cada vídeo pode ter até 50 MB (MP4 ou WebM). Links do YouTube e do Drive não ocupam espaço.
+
+  Limites do plano grátis do Supabase (onde ficam a senha e os vídeos novos):
+    - Cabe 1 GB de vídeos no total.
+    - Há um limite de tráfego por mês (cerca de 5 GB baixados direto de lá, mais 5 GB pelo cache).
+      Vídeo muito assistido gasta rápido: para vídeo grande ou popular, prefira link do YouTube.
+    - Se ninguém usar o site por uma semana, o projeto pode ser pausado. Os 8 episódios
+      continuam funcionando; o que você adicionou volta quando o projeto for reativado em
+      https://supabase.com/dashboard (projeto JosefPlay).
 
   Cuidados:
-    - Não mande a chave para ninguém. Quem tem a chave muda o site.
-    - Ela vale por um ano. Depois crie outra e use "Trocar a chave".
-    - Se a chave vazar, apague no GitHub: Settings > Developer settings > Personal access tokens.
+    - Não conte a senha para ninguém.
+    - No aparelho de outra pessoa, toque em "Sair" quando terminar.
     - O site é público: publique só o que é seu ou que você tem permissão para publicar.
       Filme ou série dos outros, escolha "Só neste aparelho" na hora de salvar.

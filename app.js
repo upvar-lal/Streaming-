@@ -1,5 +1,5 @@
-/* JosefPlay — sem servidor e sem instalação.
-   O catálogo vem de catalogo.js (o que veio junto) + extras.json (o que o administrador publicou).
+/* JosefPlay — sem instalação.
+   O catálogo vem de catalogo.js (o que veio junto) + o que o administrador publicou (ver admin.js).
    Também dá para salvar títulos só no navegador (IndexedDB). */
 (() => {
 'use strict';
@@ -73,19 +73,11 @@ montarCatalogo();
 const todos = () => [...fixos, ...meus];
 const achar = id => todos().find(t => t.id === id);
 
-const noDisco = location.protocol === 'file:';
-const recentes = new Map(); // o que acabou de ser publicado, enquanto o site não atualiza
-function endereco(caminho) {
-  if (!caminho || /^(https?|data|blob):/.test(caminho)) return caminho || null;
-  if (recentes.has(caminho)) return recentes.get(caminho);
-  return noDisco && caminho.includes('/extras/') ? SITE + caminho : caminho;
-}
+const endereco = caminho => caminho || null;
 
 async function carregarExtras() {
-  try {
-    const r = await fetch((noDisco ? SITE : '') + 'extras.json', { cache: 'no-cache' });
-    if (r.ok) { extras = Admin.arrumar(await r.json()); montarCatalogo(); }
-  } catch { /* sem internet: fica o que veio junto */ }
+  try { extras = await Admin.lerExtras(); montarCatalogo(); }
+  catch { /* sem internet ou servidor pausado: fica o que veio junto */ }
 }
 
 const urlsDeCapa = new Map();
@@ -264,7 +256,7 @@ async function desenhar() {
   else partes = await telaInicio();
   if (vez !== desenho) return;
   $('#tela').replaceChildren(...partes);
-  const aba = pagina === 'series' || pagina === 'filmes' ? pagina : pagina ? '' : 'inicio';
+  const aba = pagina === 'series' || pagina === 'filmes' ? pagina : pagina && pagina !== 'admin' ? '' : 'inicio';
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('ativa', a.dataset.aba === aba));
   if (rotaAnterior !== location.hash) window.scrollTo({ top: 0, behavior: 'instant' });
   rotaAnterior = location.hash;
@@ -386,7 +378,7 @@ async function tocar(t, i) {
       return;
     }
     palco.append(aviso(!(t.fixo && ep.arquivo) ? 'Não consegui tocar esse vídeo. O navegador toca MP4 (H.264) e WebM; confira também o link ou a internet.'
-      : ep.arquivo.includes('/extras/') ? 'Este vídeo acabou de ser publicado ou a internet falhou. Tente de novo em alguns minutos.'
+      : Admin.meu(ep.arquivo) ? 'Não consegui carregar o vídeo. Confira a internet e tente de novo.'
       : `Não achei o vídeo deste episódio. Confira a internet, ou coloque o arquivo na pasta videos com o nome ${ep.arquivo.split('/').pop()}.`));
   });
   video.addEventListener('loadedmetadata', () => {
@@ -457,7 +449,7 @@ document.addEventListener('keydown', e => {
 window.addEventListener('pagehide', salvarPosicao);
 
 /* ───────── adicionar e editar ───────── */
-const LIMITE_MB = 80; // o GitHub recusa arquivos maiores que 100 MB
+const LIMITE_MB = 50; // o limite do plano grátis do servidor
 const dlg = $('#formulario');
 const form = $('#form');
 let editando = null; // título em edição
@@ -611,7 +603,7 @@ async function publicarNoSite(d) {
   if (grande) throw new Error(`“${grande.name}” tem ${Math.ceil(grande.size / 1048576)} MB. No site cabem até ${LIMITE_MB} MB por vídeo: diminua o vídeo ou use um link do YouTube ou do Drive.`);
 
   const arquivos = [];
-  const juntar = (caminho, blob) => { arquivos.push({ caminho, blob }); return caminho; };
+  const juntar = (nome, blob) => { arquivos.push({ nome, blob }); return Admin.publico(nome); };
   const novos = [];
   for (const [k, f] of d.videos.entries()) {
     aviso_.textContent = `Preparando vídeo ${k + 1} de ${d.videos.length}…`;
@@ -619,8 +611,8 @@ async function publicarNoSite(d) {
     if (info.naoToca) throw new Error(`“${f.name}” não toca no navegador. Converta para MP4 (H.264) e tente de novo.`);
     const eid = novoId();
     const ext = (f.name.match(/\.(mp4|webm|m4v|mov)$/i) || [0, 'mp4'])[1].toLowerCase();
-    const ep = { id: eid, titulo: semExtensao(f.name), base: semExtensao(f.name).toLowerCase(), arquivo: juntar(`videos/extras/${eid}.${ext}`, f), duracao: Math.round(info.duracao || 0) };
-    if (info.miniatura) ep.miniatura = juntar(`img/extras/${eid}.jpg`, await (await fetch(info.miniatura)).blob());
+    const ep = { id: eid, titulo: semExtensao(f.name), base: semExtensao(f.name).toLowerCase(), arquivo: juntar(`${eid}.${ext}`, f), duracao: Math.round(info.duracao || 0) };
+    if (info.miniatura) ep.miniatura = juntar(`${eid}.jpg`, await (await fetch(info.miniatura)).blob());
     novos.push(ep);
   }
   novos.push(...d.links.map(videoDoLink));
@@ -632,17 +624,16 @@ async function publicarNoSite(d) {
     const cues = lerLegenda(await textoDe(f));
     if (novos.includes(ep)) ep.cues = cues; else cuesDosAntigos.set(ep.id, cues);
   }
-  const capaNova = d.capa ? juntar(`img/extras/capa-${novoId()}.jpg`, await encolherImagem(d.capa)) : null;
+  const capaNova = d.capa ? juntar(`capa-${novoId()}.jpg`, await encolherImagem(d.capa)) : null;
 
   const nomes = new Map(mantidos.map(e => [e.id, e.titulo.trim() || 'Sem nome']));
   const tirados = new Set(originais.filter(e => !nomes.has(e.id)).map(e => e.id));
-  const publicado = c => c && c.startsWith('img/extras/') || c && c.startsWith('videos/extras/');
   const mudar = ex => {
     const apagar = [];
     const ajustar = lista => [
       ...lista.filter(e => {
         if (!tirados.has(e.id)) return true;
-        apagar.push(...[e.arquivo, e.miniatura].filter(publicado));
+        apagar.push(...[e.arquivo, e.miniatura].filter(Admin.meu));
         return false;
       }).map(e => ({ ...e, titulo: nomes.get(e.id) ?? e.titulo, ...(cuesDosAntigos.has(e.id) ? { cues: cuesDosAntigos.get(e.id) } : {}) })),
       ...novos
@@ -656,17 +647,16 @@ async function publicarNoSite(d) {
         ex.titulos.push(t);
       }
       Object.assign(t, { tipo: d.tipo, titulo: d.titulo, descricao: d.descricao, episodios: ajustar(t.episodios) });
-      if (capaNova) { if (publicado(t.capa)) apagar.push(t.capa); t.capa = capaNova; }
+      if (capaNova) { if (Admin.meu(t.capa)) apagar.push(t.capa); t.capa = capaNova; }
     }
     return apagar;
   };
 
   aviso_.textContent = 'Publicando…';
   const depois = await Admin.publicar({
-    arquivos, mudar, mensagem: `Admin: ${editando ? 'atualiza' : 'adiciona'} ${d.titulo}`,
+    arquivos, mudar,
     aoAndar: (k, n, p) => { aviso_.textContent = `Enviando arquivo ${k + 1} de ${n}: ${Math.round(p * 100)}%. Não feche esta tela.`; }
   });
-  for (const a of arquivos) recentes.set(a.caminho, URL.createObjectURL(a.blob));
   extras = depois;
   montarCatalogo();
   return id;
@@ -735,7 +725,7 @@ form.addEventListener('submit', async e => {
     const id = noSite ? await publicarNoSite(d) : await salvarNoAparelho(d);
     travar(false);
     dlg.close();
-    if (noSite) alert('Publicado! Em alguns minutos aparece para todo mundo.');
+    if (noSite) alert('Publicado! Já aparece para todo mundo.');
     const destino = linkTitulo({ id });
     if (location.hash === destino) desenhar(); else irPara(destino);
   } catch (erro) {
@@ -755,12 +745,11 @@ async function apagarTitulo(t) {
     ocupado = true;
     try {
       extras = await Admin.publicar({
-        mensagem: `Admin: apaga ${t.titulo}`,
         mudar: ex => {
           const k = ex.titulos.findIndex(x => x.id === t.id);
           if (k < 0) return [];
           const [x] = ex.titulos.splice(k, 1);
-          return [x.capa, ...(x.episodios || []).flatMap(e => [e.arquivo, e.miniatura])].filter(c => c && /^(img|videos)\/extras\//.test(c));
+          return [x.capa, ...(x.episodios || []).flatMap(e => [e.arquivo, e.miniatura])].filter(Admin.meu);
         }
       });
       montarCatalogo();
@@ -793,11 +782,7 @@ window.addEventListener('hashchange', e => {
 });
 
 Admin.ligarJanela(async () => {
-  if (Admin.logado()) {
-    // o admin vê a lista mais nova direto do GitHub, sem esperar o site atualizar
-    try { extras = await Admin.lerExtras(); montarCatalogo(); }
-    catch (erro) { alert(erro.message); }
-  }
+  await carregarExtras();
   desenhar();
 });
 

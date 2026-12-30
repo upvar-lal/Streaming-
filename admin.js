@@ -1,178 +1,211 @@
-/* Área do administrador.
-   O código do site é público, então nenhuma senha escrita aqui protegeria nada.
-   Quem protege é a chave do GitHub: sem ela ninguém grava. A senha só tranca a chave neste aparelho. */
+/* Catálogo publicado e área do administrador (guardados no Supabase).
+   Este arquivo é público, e por isso não tem senha nenhuma: quem confere a senha é o servidor,
+   e as regras de lá só deixam o administrador gravar. A chave abaixo é a pública, só de visitante. */
 window.Admin = (() => {
 'use strict';
-const REPO = 'https://api.github.com/repos/upvar-lal/Streaming-';
-const RAMO = 'main';
-const GUARDADA = 'jp_admin';
-let chave = null; // só na memória: fechou a página, pede a senha de novo
+const URL_BASE = 'https://uagralhcrvqpjkstubih.supabase.co';
+const CHAVE = 'sb_publishable_mGEfM7DiNCzdh6V8HvFZcw_vHHiAPhI';
+const EMAIL = 'admin@josefplay.invalid'; // conta única do dono; a tela só pede a senha
+const PASTA = URL_BASE + '/storage/v1/object/public/videos/';
+const GUARDADA = 'jp_sessao';
 
-const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
-const deB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+/* ───────── sessão: a senha só é pedida na primeira vez ───────── */
+function lerSessao() {
+  try { const s = JSON.parse(localStorage.getItem(GUARDADA)); return s && s.renovar ? s : null; } catch { return null; }
+}
+let sessao = lerSessao();
+let aoSair = () => {};
+const logado = () => !!sessao;
 
-async function derivar(senha, sal) {
-  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(senha), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: sal, iterations: 310000, hash: 'SHA-256' }, base,
-    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+function guardar(r) {
+  sessao = { acesso: r.access_token, renovar: r.refresh_token, vence: Date.now() + (r.expires_in || 3600) * 1000 };
+  try { localStorage.setItem(GUARDADA, JSON.stringify(sessao)); } catch { /* sem armazenamento: vale até fechar */ }
+}
+function esquecer() {
+  sessao = null;
+  try { localStorage.removeItem(GUARDADA); } catch { /* sem armazenamento */ }
 }
 
-function erroDe(status) {
-  const texto = status === 401 ? 'A chave não vale (está errada, venceu ou foi apagada). Toque em “Trocar a chave”.'
-    : status === 403 || status === 404 ? 'O GitHub não deixou gravar. A chave precisa ter “Contents: Read and write” no repositório Streaming-.'
-    : `O GitHub respondeu com o erro ${status}. Tente de novo daqui a pouco.`;
+function erroDe(status, corpo) {
+  const cod = corpo && (corpo.error_code || corpo.code || corpo.error) || '';
+  const texto = cod === 'invalid_credentials' || cod === 'invalid_grant' ? 'Senha errada.'
+    : status === 413 || /too large|maximum allowed size/i.test(corpo && corpo.message || '') ? 'O servidor recusou: o vídeo é grande demais.'
+    : status === 429 ? 'Muitas tentativas seguidas. Espere uns minutos e tente de novo.'
+    : status === 401 || status === 403 ? 'O servidor não deixou gravar. Toque em “Sair” e entre de novo.'
+    : status >= 500 ? 'O servidor do site está fora do ar ou pausado. Tente de novo daqui a pouco.'
+    : `O servidor respondeu com o erro ${status}. Tente de novo daqui a pouco.`;
   return Object.assign(new Error(texto), { status });
 }
 
-async function api(caminho, { metodo = 'GET', corpo, cru = false, token = chave } = {}) {
+async function pedir(caminho, { metodo = 'GET', corpo, token, extra } = {}) {
   let r;
   try {
-    r = await fetch(REPO + caminho, {
+    r = await fetch(URL_BASE + caminho, {
       method: metodo, cache: 'no-store',
-      headers: { Authorization: 'Bearer ' + token, Accept: cru ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' },
-      body: corpo ? JSON.stringify(corpo) : undefined
+      headers: {
+        apikey: CHAVE,
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(corpo ? { 'Content-Type': 'application/json' } : {}),
+        ...extra
+      },
+      body: corpo ? JSON.stringify(corpo) : undefined,
+      signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined
     });
-  } catch { throw new Error('Não consegui falar com o GitHub. Confira a internet.'); }
-  if (!r.ok) throw erroDe(r.status);
-  return cru ? r.text() : r.json();
-}
-
-// gravar um arquivinho solto é a prova de que a chave pode escrever no repositório
-const conferir = token => api('/git/blobs', { metodo: 'POST', token, corpo: { content: 'ok', encoding: 'utf-8' } });
-
-function temChave() {
-  try { return !!localStorage.getItem(GUARDADA); } catch { return false; }
-}
-
-async function primeiroAcesso(token, senha) {
-  await conferir(token);
-  const sal = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const dados = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await derivar(senha, sal), new TextEncoder().encode(token));
-  localStorage.setItem(GUARDADA, JSON.stringify({ sal: b64(sal), iv: b64(iv), dados: b64(dados) }));
-  chave = token;
+  } catch { throw new Error('Não consegui falar com o servidor. Confira a internet.'); }
+  const texto = await r.text();
+  let dados = null;
+  try { dados = texto ? JSON.parse(texto) : null; } catch { /* resposta sem JSON */ }
+  if (!r.ok) throw erroDe(r.status, dados);
+  return dados;
 }
 
 async function entrar(senha) {
-  let token;
-  try {
-    const g = JSON.parse(localStorage.getItem(GUARDADA));
-    const claro = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64(g.iv) }, await derivar(senha, deB64(g.sal)), deB64(g.dados));
-    token = new TextDecoder().decode(claro);
-  } catch { throw new Error('Senha errada.'); }
-  await conferir(token);
-  chave = token;
+  guardar(await pedir('/auth/v1/token?grant_type=password', { metodo: 'POST', corpo: { email: EMAIL, password: senha } }));
 }
 
+let renovando = null;
+async function token() {
+  const doAparelho = lerSessao(); // outra aba pode ter renovado
+  if (doAparelho) sessao = doAparelho;
+  if (!sessao) throw new Error('Entre de novo com a senha.');
+  if (sessao.vence - Date.now() > 120000) return sessao.acesso;
+  if (!renovando) renovando = (async () => {
+    try {
+      guardar(await pedir('/auth/v1/token?grant_type=refresh_token', { metodo: 'POST', corpo: { refresh_token: sessao.renovar } }));
+    } catch (e) {
+      // só esquece o login se o servidor recusou mesmo; falta de internet não derruba
+      if (e.status >= 400 && e.status < 500 && e.status !== 429) {
+        esquecer(); aoSair();
+        throw new Error('Seu login venceu. Entre de novo com a senha.');
+      }
+      throw e;
+    } finally { renovando = null; }
+  })();
+  await renovando;
+  return sessao.acesso;
+}
+
+async function sair() {
+  const atual = sessao;
+  esquecer();
+  if (atual) await pedir('/auth/v1/logout?scope=local', { metodo: 'POST', token: atual.acesso }).catch(() => {});
+}
+
+/* ───────── catálogo ───────── */
 const arrumar = x => ({
   titulos: x && Array.isArray(x.titulos) ? x.titulos : [],
   mais: x && x.mais && typeof x.mais === 'object' ? x.mais : {}
 });
 
-async function lerExtras(ref = RAMO) {
-  try { return arrumar(JSON.parse(await api('/contents/extras.json?ref=' + ref, { cru: true }))); }
-  catch (e) { if (e.status === 404) return arrumar(); throw e; }
+async function lerLinha() {
+  const linhas = await pedir('/rest/v1/catalogo?id=eq.1&select=dados,versao');
+  if (!linhas || !linhas.length) throw new Error('Não achei a lista de vídeos no servidor.');
+  return linhas[0];
 }
+const lerExtras = async () => arrumar((await lerLinha()).dados);
 
-const lerB64 = blob => new Promise((ok, falha) => {
-  const r = new FileReader();
-  r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1));
-  r.onerror = () => falha(new Error('Não consegui ler o arquivo.'));
-  r.readAsDataURL(blob);
-});
+/* ───────── arquivos ───────── */
+const publico = nome => PASTA + nome;
+const meu = endereco => typeof endereco === 'string' && endereco.startsWith(PASTA);
 
-async function enviarArquivo(blob, aoAndar) {
-  const corpo = new Blob(['{"encoding":"base64","content":"', await lerB64(blob), '"}'], { type: 'application/json' });
+const tipoDe = nome => ({ mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/x-m4v', jpg: 'image/jpeg' })[nome.split('.').pop()];
+
+async function enviarArquivo(nome, blob, aoAndar) {
+  const acesso = await token();
   return new Promise((ok, falha) => {
     const x = new XMLHttpRequest();
-    x.open('POST', REPO + '/git/blobs');
-    x.setRequestHeader('Authorization', 'Bearer ' + chave);
-    x.setRequestHeader('Accept', 'application/vnd.github+json');
+    x.open('POST', `${URL_BASE}/storage/v1/object/videos/${nome}`);
+    x.setRequestHeader('apikey', CHAVE);
+    x.setRequestHeader('Authorization', 'Bearer ' + acesso);
+    x.setRequestHeader('Content-Type', tipoDe(nome) || blob.type);
+    x.setRequestHeader('cache-control', 'max-age=31536000'); // o nome nunca se repete
     x.upload.onprogress = e => { if (e.lengthComputable) aoAndar(e.loaded / e.total); };
-    x.onload = () => x.status === 201 ? ok(JSON.parse(x.responseText).sha) : falha(erroDe(x.status));
+    x.onload = () => {
+      if (x.status === 200) return ok();
+      let corpo = null;
+      try { corpo = JSON.parse(x.responseText); } catch { /* sem JSON */ }
+      if (corpo && /exceeded the maximum|too large/i.test(corpo.message || '')) return falha(erroDe(413, corpo));
+      falha(erroDe(Number(corpo && corpo.statusCode) || x.status, corpo));
+    };
     x.onerror = () => falha(new Error('A internet caiu no meio do envio. Nada foi publicado.'));
-    x.send(corpo);
+    x.send(blob);
   });
 }
 
-/* Publica tudo de uma vez só. mudar(extras) altera o catálogo e devolve os arquivos a apagar. */
-async function publicar({ arquivos = [], mudar, mensagem, aoAndar = () => {} }) {
-  const prontos = [];
-  for (const [k, a] of arquivos.entries()) {
-    const sha = await enviarArquivo(a.blob, p => aoAndar(k, arquivos.length, p));
-    prontos.push({ path: a.caminho, mode: '100644', type: 'blob', sha });
-  }
-  for (let tentativa = 1; ; tentativa++) {
-    const ponta = (await api('/git/ref/heads/' + RAMO)).object.sha;
-    const base = (await api('/git/commits/' + ponta)).tree.sha;
-    const extras = await lerExtras(ponta);
-    const apagar = mudar(extras) || [];
-    let remover = [];
-    if (apagar.length) {
-      const existentes = new Set((await api(`/git/trees/${base}?recursive=1`)).tree.map(i => i.path));
-      remover = apagar.filter(c => existentes.has(c)).map(c => ({ path: c, mode: '100644', type: 'blob', sha: null }));
+async function apagarArquivos(enderecos) {
+  const nomes = enderecos.filter(meu).map(e => e.slice(PASTA.length));
+  if (!nomes.length) return;
+  await pedir('/storage/v1/object/videos', { metodo: 'DELETE', token: await token(), corpo: { prefixes: nomes } });
+}
+
+/* Envia os arquivos e grava a lista. mudar(extras) altera a lista e devolve os arquivos a apagar. */
+async function publicar({ arquivos = [], mudar, aoAndar = () => {} }) {
+  const enviados = [];
+  try {
+    for (const [k, a] of arquivos.entries()) {
+      await enviarArquivo(a.nome, a.blob, p => aoAndar(k, arquivos.length, p));
+      enviados.push(publico(a.nome));
     }
-    const lista = { path: 'extras.json', mode: '100644', type: 'blob', content: JSON.stringify(extras, null, 1) + '\n' };
-    const arvore = await api('/git/trees', { metodo: 'POST', corpo: { base_tree: base, tree: [...prontos, ...remover, lista] } });
-    const commit = await api('/git/commits', { metodo: 'POST', corpo: { message: mensagem, tree: arvore.sha, parents: [ponta] } });
-    try {
-      await api('/git/refs/heads/' + RAMO, { metodo: 'PATCH', corpo: { sha: commit.sha } });
-      return extras;
-    } catch (e) {
-      if (e.status !== 422 || tentativa >= 3) throw e; // alguém gravou ao mesmo tempo: tenta de novo
+    for (let tentativa = 1; ; tentativa++) {
+      const linha = await lerLinha();
+      const extras = arrumar(linha.dados);
+      const apagar = mudar(extras) || [];
+      const gravadas = await pedir(`/rest/v1/catalogo?id=eq.1&versao=eq.${linha.versao}`, {
+        metodo: 'PATCH', token: await token(), extra: { Prefer: 'return=representation' },
+        corpo: { dados: extras, versao: linha.versao + 1 }
+      });
+      if (gravadas && gravadas.length) {
+        await apagarArquivos(apagar).catch(() => {}); // se falhar, só sobra um arquivo sem uso
+        return extras;
+      }
+      // nada mudou: alguém gravou ao mesmo tempo (tenta de novo) ou o login não vale
+      if (tentativa >= 3) throw new Error('Não consegui gravar. Toque em “Sair”, entre de novo e repita.');
     }
+  } catch (erro) {
+    await apagarArquivos(enviados).catch(() => {}); // não deixa vídeo perdido ocupando espaço
+    throw erro;
   }
 }
 
-/* ───────── janela de entrada ───────── */
+/* ───────── botão escondido e janela da senha ───────── */
 function ligarJanela(aoMudar) {
   const dlg = document.getElementById('admin');
   const form = document.getElementById('a-form');
   const aviso = document.getElementById('a-aviso');
   const botao = document.getElementById('btn-admin');
 
-  function preparar() {
-    const novo = !temChave();
+  function pintar() {
+    botao.hidden = !logado(); // visitante não vê nada no canto
+    document.getElementById('btn-add').hidden = !logado();
+  }
+  function abrir() {
     form.reset();
     aviso.textContent = '';
-    document.getElementById('a-novo').hidden = !novo;
-    document.getElementById('a-rep').hidden = !novo;
-    document.getElementById('a-trocar').hidden = novo;
+    if (!dlg.open) dlg.showModal();
   }
-  function pintar() {
-    botao.textContent = chave ? 'Sair' : '🔒 Admin';
-    document.getElementById('btn-add').hidden = !chave;
+  // o dono entra pelo endereço do site seguido de #/admin
+  function talvezAbrir() {
+    if (!/^#\/?admin\/?$/i.test(location.hash)) return;
+    history.replaceState(null, '', location.pathname + location.search + '#/');
+    if (!logado()) abrir();
   }
 
-  botao.addEventListener('click', () => {
-    if (chave) { chave = null; pintar(); aoMudar(); return; }
-    preparar();
-    dlg.showModal();
+  aoSair = () => { pintar(); aoMudar(); };
+  botao.addEventListener('click', async () => {
+    if (!confirm('Sair neste aparelho? Para voltar, abra o endereço com #/admin e digite a senha.')) return;
+    await sair();
+    aoSair();
   });
   document.getElementById('a-cancelar').addEventListener('click', () => dlg.close());
-  document.getElementById('a-trocar').addEventListener('click', () => {
-    if (!confirm('Esquecer a chave e a senha deste aparelho?')) return;
-    localStorage.removeItem(GUARDADA);
-    preparar();
-  });
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const enviar = form.querySelector('[type=submit]');
     const senha = form.elements.senha.value;
+    if (!senha) { aviso.textContent = 'Digite a senha.'; return; }
     enviar.disabled = true;
+    aviso.textContent = 'Conferindo…';
     try {
-      if (!window.crypto || !crypto.subtle) throw new Error('Este navegador não deixa entrar por aqui. Abra o site pelo endereço https.');
-      if (temChave()) {
-        aviso.textContent = 'Conferindo…';
-        await entrar(senha);
-      } else {
-        const token = form.elements.token.value.trim();
-        if (!token) throw new Error('Cole a chave do GitHub.');
-        if (senha.length < 6) throw new Error('A senha precisa ter pelo menos 6 letras ou números.');
-        if (senha !== form.elements.senha2.value) throw new Error('As duas senhas estão diferentes.');
-        aviso.textContent = 'Conferindo a chave…';
-        await primeiroAcesso(token, senha);
-      }
+      await entrar(senha);
       dlg.close();
       form.reset();
       pintar();
@@ -182,8 +215,17 @@ function ligarJanela(aoMudar) {
     }
     enviar.disabled = false;
   });
+  window.addEventListener('hashchange', talvezAbrir);
+  // entrar ou sair em outra aba vale para esta também
+  window.addEventListener('storage', e => {
+    if (e.key !== GUARDADA) return;
+    sessao = lerSessao();
+    aoSair();
+  });
+  try { localStorage.removeItem('jp_admin'); } catch { /* sobra do login antigo */ }
   pintar();
+  talvezAbrir();
 }
 
-return { logado: () => !!chave, lerExtras, publicar, arrumar, ligarJanela };
+return { logado, lerExtras, publicar, publico, meu, arrumar, ligarJanela };
 })();
