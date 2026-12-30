@@ -1,5 +1,6 @@
 /* JosefPlay — sem servidor e sem instalação.
-   O catálogo do site vem de catalogo.js; o que a pessoa adiciona fica no navegador (IndexedDB). */
+   O catálogo vem de catalogo.js (o que veio junto) + extras.json (o que o administrador publicou).
+   Também dá para salvar títulos só no navegador (IndexedDB). */
 (() => {
 'use strict';
 
@@ -58,14 +59,38 @@ const Banco = {
 const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 /* ───────── catálogo ───────── */
-const fixos = (window.CATALOGO || []).map(t => ({ ...t, fixo: true }));
+// fixo = está no site (todo mundo vê); embutido = veio junto com o app (só ganha episódios)
+let extras = { titulos: [], mais: {} };
+let fixos = [];
 let meus = [];
+function montarCatalogo() {
+  fixos = [
+    ...(window.CATALOGO || []).map(t => ({ ...t, fixo: true, embutido: true, episodios: [...t.episodios, ...(extras.mais[t.id] || [])] })),
+    ...extras.titulos.map(t => ({ ...t, fixo: true, episodios: t.episodios || [] }))
+  ];
+}
+montarCatalogo();
 const todos = () => [...fixos, ...meus];
 const achar = id => todos().find(t => t.id === id);
 
+const noDisco = location.protocol === 'file:';
+const recentes = new Map(); // o que acabou de ser publicado, enquanto o site não atualiza
+function endereco(caminho) {
+  if (!caminho || /^(https?|data|blob):/.test(caminho)) return caminho || null;
+  if (recentes.has(caminho)) return recentes.get(caminho);
+  return noDisco && caminho.includes('/extras/') ? SITE + caminho : caminho;
+}
+
+async function carregarExtras() {
+  try {
+    const r = await fetch((noDisco ? SITE : '') + 'extras.json', { cache: 'no-cache' });
+    if (r.ok) { extras = Admin.arrumar(await r.json()); montarCatalogo(); }
+  } catch { /* sem internet: fica o que veio junto */ }
+}
+
 const urlsDeCapa = new Map();
 async function capaDe(t) {
-  if (t.fixo) return t.capa || null;
+  if (t.fixo) return endereco(t.capa || (t.episodios.find(e => e.miniatura) || {}).miniatura);
   if (t.capaId) {
     if (!urlsDeCapa.has(t.capaId)) {
       const blob = await Banco.arquivo(t.capaId);
@@ -119,7 +144,7 @@ const barra = p => p > 0 ? el('div', { class: 'barra' }, el('i', { style: `width
 function cartaoEpisodio(t, i, mostrarSerie) {
   const ep = t.episodios[i];
   const numero = t.tipo === 'serie' ? `${i + 1}. ` : '';
-  const q = quadro(ep.miniatura, ep.titulo, [ep.duracao ? el('span', { class: 'tempo' }, tempo(ep.duracao)) : null, barra(pct(t, ep))]);
+  const q = quadro(endereco(ep.miniatura), ep.titulo,[ep.duracao ? el('span', { class: 'tempo' }, tempo(ep.duracao)) : null, barra(pct(t, ep))]);
   return el('a', { class: 'cartao', href: linkVer(t, i) }, q,
     el('h3', null, numero + ep.titulo),
     mostrarSerie ? el('p', null, t.titulo) : (ep.resumo ? el('p', null, ep.resumo) : null));
@@ -134,6 +159,7 @@ async function cartaoTitulo(t) {
 }
 
 function cartaoNovo() {
+  if (!Admin.logado()) return null;
   return el('button', { type: 'button', class: 'cartao novo', onclick: () => abrirFormulario() },
     el('div', { class: 'quadro' }, el('span', null, '＋'), 'Adicionar'),
     el('h3', null, 'Série ou filme'),
@@ -171,14 +197,16 @@ async function telaInicio() {
   if (continuar.length) partes.push(fila('Continuar assistindo', continuar.map(x => cartaoEpisodio(x.t, x.i, true))));
   if (d) partes.push(fila(`Episódios de ${d.titulo}`, d.episodios.map((_, i) => cartaoEpisodio(d, i))));
   const outros = todos().filter(t => t !== d);
-  partes.push(fila('Outras séries e filmes', [...await Promise.all(outros.map(cartaoTitulo)), cartaoNovo()], 'capas'));
+  if (outros.length || Admin.logado()) partes.push(fila('Outras séries e filmes', [...await Promise.all(outros.map(cartaoTitulo)), cartaoNovo()], 'capas'));
   return partes;
 }
 const ultimo = t => Math.max(0, ...t.episodios.map(ep => (progresso[chaveDe(t, ep)] || {}).quando || 0));
 
 async function telaTipo(tipo) {
   const lista = todos().filter(t => t.tipo === tipo);
-  return [fila(tipo === 'serie' ? 'Séries' : 'Filmes', [...await Promise.all(lista.map(cartaoTitulo)), cartaoNovo()], 'capas')];
+  const cartoes = [...await Promise.all(lista.map(cartaoTitulo)), cartaoNovo()];
+  if (!lista.length && !Admin.logado()) cartoes.push(el('p', { class: 'vazio' }, tipo === 'serie' ? 'Ainda não tem séries.' : 'Ainda não tem filmes.'));
+  return [fila(tipo === 'serie' ? 'Séries' : 'Filmes', cartoes, 'capas')];
 }
 
 async function telaTitulo(id) {
@@ -191,12 +219,12 @@ async function telaTitulo(id) {
       t.criador ? ` · criada por ${t.criador}` : '', t.fixo ? '' : ' · salvo neste aparelho'].join('')),
     el('p', { class: 'sobre' }, t.descricao || ''),
     el('div', { class: 'acoes' }, botaoAssistir(t),
-      t.fixo ? null : el('button', { type: 'button', class: 'botao fantasma', onclick: () => abrirFormulario(t) }, 'Editar'),
-      t.fixo ? null : el('button', { type: 'button', class: 'botao perigo', onclick: () => apagarTitulo(t) }, 'Apagar')));
+      !Admin.logado() ? null : el('button', { type: 'button', class: 'botao fantasma', onclick: () => abrirFormulario(t) }, t.embutido ? '＋ Adicionar episódio' : 'Editar'),
+      !t.fixo || (Admin.logado() && !t.embutido) ? el('button', { type: 'button', class: 'botao perigo', onclick: () => apagarTitulo(t) }, 'Apagar') : null));
   const partes = [el('div', { class: 'cabecalho' }, quadro(await capaDe(t), t.titulo), info)];
   if (t.tipo === 'serie' || n > 1) {
     partes.push(n ? fila(t.tipo === 'serie' ? 'Episódios' : 'Partes', t.episodios.map((_, i) => cartaoEpisodio(t, i)))
-      : fila('Episódios', [el('p', { class: 'vazio' }, 'Ainda não tem episódio. Toque em Editar para colocar.')]));
+      : fila('Episódios', [el('p', { class: 'vazio' }, 'Ainda não tem episódio.')]));
   }
   return partes;
 }
@@ -330,7 +358,7 @@ async function tocar(t, i) {
   $('#p-leg').hidden = true;
   rotuloLegenda();
 
-  let src = ep.arquivo || ep.url || '';
+  let src = endereco(ep.arquivo || ep.url) || '';
   if (ep.arquivoId) {
     const blob = await Banco.arquivo(ep.arquivoId);
     if (atual !== eu) return;
@@ -347,19 +375,19 @@ async function tocar(t, i) {
     return;
   }
 
-  const video = eu.video = el('video', { controls: true, playsinline: true, preload: 'auto', poster: ep.miniatura || null });
+  const video = eu.video = el('video', { controls: true, playsinline: true, preload: 'auto', poster: endereco(ep.miniatura) });
   let tentouSite = false;
   video.addEventListener('error', () => {
     if (atual !== eu) return;
-    if (!tentouSite && t.fixo && ep.arquivo && !/^https?:/.test(ep.arquivo) && !location.href.startsWith(SITE)) {
+    if (!tentouSite && t.fixo && ep.arquivo && !/^(https?|blob):/.test(src) && !location.href.startsWith(SITE)) {
       tentouSite = true;
       video.src = SITE + ep.arquivo;
       video.play().catch(() => {});
       return;
     }
-    palco.append(aviso(t.fixo && ep.arquivo
-      ? `Não achei o vídeo deste episódio. Confira a internet, ou coloque o arquivo na pasta videos com o nome ${ep.arquivo.split('/').pop()}.`
-      : 'Não consegui tocar esse vídeo. O navegador toca MP4 (H.264) e WebM; confira também o link ou a internet.'));
+    palco.append(aviso(!(t.fixo && ep.arquivo) ? 'Não consegui tocar esse vídeo. O navegador toca MP4 (H.264) e WebM; confira também o link ou a internet.'
+      : ep.arquivo.includes('/extras/') ? 'Este vídeo acabou de ser publicado ou a internet falhou. Tente de novo em alguns minutos.'
+      : `Não achei o vídeo deste episódio. Confira a internet, ou coloque o arquivo na pasta videos com o nome ${ep.arquivo.split('/').pop()}.`));
   });
   video.addEventListener('loadedmetadata', () => {
     const p = progresso[chaveDe(t, ep)];
@@ -376,9 +404,9 @@ async function tocar(t, i) {
   palco.append(video);
   video.play().catch(() => { /* o navegador pede um toque no play */ });
 
-  let cues = null;
-  if (t.fixo) cues = (window.LEGENDAS || {})[`${t.id}/${i + 1}`];
-  else if (ep.legendaId) {
+  let cues = ep.cues || null;
+  if (!cues && t.embutido) cues = (window.LEGENDAS || {})[`${t.id}/${i + 1}`];
+  else if (!cues && ep.legendaId) {
     const blob = await Banco.arquivo(ep.legendaId);
     if (blob) cues = lerLegenda(await textoDe(blob));
   }
@@ -429,10 +457,13 @@ document.addEventListener('keydown', e => {
 window.addEventListener('pagehide', salvarPosicao);
 
 /* ───────── adicionar e editar ───────── */
+const LIMITE_MB = 80; // o GitHub recusa arquivos maiores que 100 MB
 const dlg = $('#formulario');
 const form = $('#form');
 let editando = null; // título em edição
 let mantidos = [];   // episódios que continuam na edição
+let originais = [];  // como estavam ao abrir
+let ocupado = false; // enviando: não deixa fechar
 
 function desenharLista() {
   const caixa = $('#f-lista');
@@ -443,11 +474,23 @@ function desenharLista() {
       el('button', { type: 'button', 'aria-label': `Tirar ${ep.titulo}`, onclick: () => { mantidos.splice(k, 1); desenharLista(); } }, '×'))));
 }
 
+const vaiProSite = () => editando ? !!editando.fixo : form.elements.onde.value === 'site';
+function explicarDestino() {
+  $('#f-nota').textContent = vaiProSite()
+    ? `Vai para o site: todo mundo vê. Cada vídeo pode ter até ${LIMITE_MB} MB. Publique só o que é seu ou que você tem permissão para publicar.`
+    : 'Fica salvo só neste aparelho, neste navegador. Não vai para o site.';
+}
+
 function abrirFormulario(t) {
+  if (!Admin.logado() || ocupado) return;
   editando = t || null;
   form.reset();
-  mantidos = t ? t.episodios.map(e => ({ ...e })) : [];
-  $('#f-cabeca').textContent = t ? 'Editar' : 'Adicionar série ou filme';
+  // na série que veio com o app, só mexe nos episódios adicionados depois
+  originais = !t ? [] : t.embutido ? (extras.mais[t.id] || []) : t.episodios;
+  mantidos = originais.map(e => ({ ...e }));
+  $('#f-cabeca').textContent = !t ? 'Adicionar série ou filme' : t.embutido ? `Novos episódios de ${t.titulo}` : 'Editar';
+  $('#f-dados').hidden = !!(t && t.embutido);
+  $('#f-onde').hidden = !!t;
   $('#f-aviso').textContent = '';
   $('#f-salvar').disabled = false;
   if (t) {
@@ -455,9 +498,11 @@ function abrirFormulario(t) {
     form.elements.titulo.value = t.titulo;
     form.elements.descricao.value = t.descricao || '';
   }
+  explicarDestino();
   desenharLista();
   dlg.showModal();
 }
+form.elements.onde.addEventListener('change', explicarDestino);
 
 function lerLinks(texto) {
   const itens = [];
@@ -505,78 +550,168 @@ function examinar(blob) {
   });
 }
 
+async function encolherImagem(arquivo) {
+  let img;
+  try { img = await createImageBitmap(arquivo); } catch { throw new Error('Não consegui abrir a imagem da capa.'); }
+  const esc = Math.min(1, 600 / img.width, 900 / img.height);
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * esc); c.height = Math.round(img.height * esc);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.85));
+}
+
 const semExtensao = n => n.replace(/\.[^.]+$/, '');
+const emOrdem = lista => [...lista].sort((a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true }));
+const videoDoLink = l => {
+  const yt = idYouTube(l.url);
+  return { id: novoId(), titulo: l.nome, url: l.url, miniatura: yt ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` : null };
+};
 
-async function salvarFormulario() {
+function darNomes(novos, antes, tipo, titulo) {
+  if (tipo === 'filme' && !antes && novos.length === 1) { novos[0].titulo = titulo; return; }
+  novos.forEach((ep, k) => { if (!ep.titulo) ep.titulo = `${tipo === 'serie' ? 'Episódio' : 'Parte'} ${antes + k + 1}`; });
+}
+
+// legendas: pelo mesmo nome do vídeo; as que sobrarem, pela ordem
+function parearLegendas(arquivos, antigos, novos) {
+  const alvos = [...antigos, ...novos];
+  const pares = [], sobras = [];
+  for (const f of arquivos) {
+    const ep = alvos.find(e => e.base === semExtensao(f.name).toLowerCase());
+    if (ep) pares.push([ep, f]); else sobras.push(f);
+  }
+  const usados = new Set(pares.map(p => p[0]));
+  const livres = (novos.length ? novos : antigos).filter(e => !usados.has(e) && !e.legendaId && !e.cues && !(e.url && (idYouTube(e.url) || idDrive(e.url))));
+  sobras.slice(0, livres.length).forEach((f, k) => pares.push([livres[k], f]));
+  return pares;
+}
+
+function lerFormulario() {
+  const embutido = !!(editando && editando.embutido);
+  const d = {
+    tipo: form.elements.tipo.value,
+    titulo: embutido ? editando.titulo : form.elements.titulo.value.trim(),
+    descricao: form.elements.descricao.value.trim(),
+    videos: emOrdem(form.elements.videos.files),
+    legendas: emOrdem(form.elements.legendas.files),
+    links: lerLinks(form.elements.links.value),
+    capa: embutido ? null : form.elements.capa.files[0]
+  };
+  if (!d.titulo) throw new Error('Escreva o nome.');
+  const semNada = !d.videos.length && !d.links.length;
+  if (semNada && (embutido ? !originais.length && !d.legendas.length : !mantidos.length)) throw new Error('Escolha pelo menos um vídeo ou cole um link.');
+  return d;
+}
+
+async function publicarNoSite(d) {
   const aviso_ = $('#f-aviso');
-  const tipo = form.elements.tipo.value;
-  const titulo = form.elements.titulo.value.trim();
-  const videos = [...form.elements.videos.files].sort((a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true }));
-  const legendas = [...form.elements.legendas.files].sort((a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true }));
-  const links = lerLinks(form.elements.links.value);
-  if (!titulo) throw new Error('Escreva o nome.');
-  if (!videos.length && !links.length && !mantidos.length) throw new Error('Escolha pelo menos um vídeo ou cole um link.');
+  const embutido = !!(editando && editando.embutido);
+  const id = editando ? editando.id : 'site-' + novoId();
+  const grande = d.videos.find(f => f.size > LIMITE_MB * 1048576);
+  if (grande) throw new Error(`“${grande.name}” tem ${Math.ceil(grande.size / 1048576)} MB. No site cabem até ${LIMITE_MB} MB por vídeo: diminua o vídeo ou use um link do YouTube ou do Drive.`);
 
+  const arquivos = [];
+  const juntar = (caminho, blob) => { arquivos.push({ caminho, blob }); return caminho; };
+  const novos = [];
+  for (const [k, f] of d.videos.entries()) {
+    aviso_.textContent = `Preparando vídeo ${k + 1} de ${d.videos.length}…`;
+    const info = await examinar(f);
+    if (info.naoToca) throw new Error(`“${f.name}” não toca no navegador. Converta para MP4 (H.264) e tente de novo.`);
+    const eid = novoId();
+    const ext = (f.name.match(/\.(mp4|webm|m4v|mov)$/i) || [0, 'mp4'])[1].toLowerCase();
+    const ep = { id: eid, titulo: semExtensao(f.name), base: semExtensao(f.name).toLowerCase(), arquivo: juntar(`videos/extras/${eid}.${ext}`, f), duracao: Math.round(info.duracao || 0) };
+    if (info.miniatura) ep.miniatura = juntar(`img/extras/${eid}.jpg`, await (await fetch(info.miniatura)).blob());
+    novos.push(ep);
+  }
+  novos.push(...d.links.map(videoDoLink));
+  const antes = embutido ? editando.episodios.length - (originais.length - mantidos.length) : mantidos.length;
+  darNomes(novos, antes, d.tipo, d.titulo);
+
+  const cuesDosAntigos = new Map();
+  for (const [ep, f] of parearLegendas(d.legendas, mantidos, novos)) {
+    const cues = lerLegenda(await textoDe(f));
+    if (novos.includes(ep)) ep.cues = cues; else cuesDosAntigos.set(ep.id, cues);
+  }
+  const capaNova = d.capa ? juntar(`img/extras/capa-${novoId()}.jpg`, await encolherImagem(d.capa)) : null;
+
+  const nomes = new Map(mantidos.map(e => [e.id, e.titulo.trim() || 'Sem nome']));
+  const tirados = new Set(originais.filter(e => !nomes.has(e.id)).map(e => e.id));
+  const publicado = c => c && c.startsWith('img/extras/') || c && c.startsWith('videos/extras/');
+  const mudar = ex => {
+    const apagar = [];
+    const ajustar = lista => [
+      ...lista.filter(e => {
+        if (!tirados.has(e.id)) return true;
+        apagar.push(...[e.arquivo, e.miniatura].filter(publicado));
+        return false;
+      }).map(e => ({ ...e, titulo: nomes.get(e.id) ?? e.titulo, ...(cuesDosAntigos.has(e.id) ? { cues: cuesDosAntigos.get(e.id) } : {}) })),
+      ...novos
+    ];
+    if (embutido) ex.mais[id] = ajustar(ex.mais[id] || []);
+    else {
+      let t = ex.titulos.find(x => x.id === id);
+      if (!t) {
+        if (editando) throw new Error('Esse título foi apagado em outro aparelho.');
+        t = { id, episodios: [], criado: Date.now() };
+        ex.titulos.push(t);
+      }
+      Object.assign(t, { tipo: d.tipo, titulo: d.titulo, descricao: d.descricao, episodios: ajustar(t.episodios) });
+      if (capaNova) { if (publicado(t.capa)) apagar.push(t.capa); t.capa = capaNova; }
+    }
+    return apagar;
+  };
+
+  aviso_.textContent = 'Publicando…';
+  const depois = await Admin.publicar({
+    arquivos, mudar, mensagem: `Admin: ${editando ? 'atualiza' : 'adiciona'} ${d.titulo}`,
+    aoAndar: (k, n, p) => { aviso_.textContent = `Enviando arquivo ${k + 1} de ${n}: ${Math.round(p * 100)}%. Não feche esta tela.`; }
+  });
+  for (const a of arquivos) recentes.set(a.caminho, URL.createObjectURL(a.blob));
+  extras = depois;
+  montarCatalogo();
+  return id;
+}
+
+async function salvarNoAparelho(d) {
+  const aviso_ = $('#f-aviso');
   const id = editando ? editando.id : 'meu-' + novoId();
   const gravados = [];
   const guardarArquivo = async blob => { const a = novoId(); await Banco.salvarArquivo(a, blob); gravados.push(a); return a; };
   try {
-    if (videos.length && navigator.storage) {
+    if (d.videos.length && navigator.storage) {
       if (navigator.storage.persist) navigator.storage.persist().catch(() => {});
       if (navigator.storage.estimate) {
         const { quota = 0, usage = 0 } = await navigator.storage.estimate();
-        const precisa = videos.reduce((s, f) => s + f.size, 0);
+        const precisa = d.videos.reduce((s, f) => s + f.size, 0);
         if (quota && precisa > quota - usage) throw new Error('Não cabe: falta espaço no navegador para esses vídeos.');
       }
     }
-    const episodios = [...mantidos];
     const novos = [];
     let ruins = 0;
-    for (const [k, f] of videos.entries()) {
-      aviso_.textContent = `Guardando vídeo ${k + 1} de ${videos.length}…`;
+    for (const [k, f] of d.videos.entries()) {
+      aviso_.textContent = `Guardando vídeo ${k + 1} de ${d.videos.length}…`;
       const info = await examinar(f);
       if (info.naoToca) ruins++;
       novos.push({ id: novoId(), titulo: semExtensao(f.name), base: semExtensao(f.name).toLowerCase(), arquivoId: await guardarArquivo(f), miniatura: info.miniatura || null, duracao: info.duracao || 0 });
     }
-    for (const l of links) {
-      const yt = idYouTube(l.url);
-      novos.push({ id: novoId(), titulo: l.nome, url: l.url, miniatura: yt ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` : null });
-    }
-    // nomes automáticos
-    novos.forEach((ep, k) => {
-      if (!ep.titulo) ep.titulo = tipo === 'filme' && episodios.length + novos.length === 1 ? titulo : `${tipo === 'serie' ? 'Episódio' : 'Parte'} ${episodios.length + k + 1}`;
-    });
-    if (tipo === 'filme' && !episodios.length && novos.length === 1) novos[0].titulo = titulo;
-    // legendas: pelo mesmo nome; se não bater, pela ordem
-    const semPar = [];
-    const alvos = [...episodios, ...novos];
-    for (const f of legendas) {
-      const base = semExtensao(f.name).toLowerCase();
-      const ep = alvos.find(e => e.base === base);
-      if (ep) ep.legendaId = await guardarArquivo(f); else semPar.push(f);
-    }
-    const livres = (novos.length ? novos : alvos).filter(e => !e.legendaId && (e.arquivoId || (e.url && !idYouTube(e.url) && !idDrive(e.url))));
-    for (const [k, f] of semPar.slice(0, livres.length).entries()) livres[k].legendaId = await guardarArquivo(f);
-    episodios.push(...novos);
+    novos.push(...d.links.map(videoDoLink));
+    darNomes(novos, mantidos.length, d.tipo, d.titulo);
+    for (const [ep, f] of parearLegendas(d.legendas, mantidos, novos)) ep.legendaId = await guardarArquivo(f);
+    const episodios = [...mantidos, ...novos];
+    const capaId = d.capa ? await guardarArquivo(d.capa) : editando ? editando.capaId : null;
 
-    let capaId = editando ? editando.capaId : null;
-    const capa = form.elements.capa.files[0];
-    if (capa) capaId = await guardarArquivo(capa);
-
-    const registro = { id, tipo, titulo, descricao: form.elements.descricao.value.trim(), capaId, episodios, criado: editando ? editando.criado : Date.now() };
-    await Banco.salvar(registro);
+    await Banco.salvar({ id, tipo: d.tipo, titulo: d.titulo, descricao: d.descricao, capaId, episodios, criado: editando ? editando.criado : Date.now() });
 
     // limpa o que deixou de ser usado
     if (editando) {
-      const usados = new Set([registro.capaId, ...episodios.flatMap(e => [e.arquivoId, e.legendaId])]);
+      const usados = new Set([capaId, ...episodios.flatMap(e => [e.arquivoId, e.legendaId])]);
       for (const a of [editando.capaId, ...editando.episodios.flatMap(e => [e.arquivoId, e.legendaId])]) {
         if (a && !usados.has(a)) await Banco.apagarArquivo(a);
       }
     }
     await recarregarMeus();
-    dlg.close();
     if (ruins) alert('Salvei, mas um dos vídeos pode não tocar neste navegador. Se não tocar, converta para MP4.');
-    if (location.hash === linkTitulo(registro)) desenhar(); else irPara(linkTitulo(registro));
+    return id;
   } catch (erro) {
     for (const a of gravados) await Banco.apagarArquivo(a).catch(() => {});
     if (erro && erro.name === 'QuotaExceededError') throw new Error('Não coube: o navegador ficou sem espaço.');
@@ -584,23 +719,60 @@ async function salvarFormulario() {
   }
 }
 
+function travar(sim) {
+  ocupado = sim;
+  $('#f-salvar').disabled = sim;
+  $('#f-cancelar').disabled = sim;
+}
+
 form.addEventListener('submit', async e => {
   e.preventDefault();
-  $('#f-salvar').disabled = true;
-  try { await salvarFormulario(); }
-  catch (erro) { $('#f-aviso').textContent = (erro && erro.message) || 'Não consegui salvar neste navegador.'; }
-  $('#f-salvar').disabled = false;
+  if (ocupado) return;
+  travar(true);
+  try {
+    const d = lerFormulario();
+    const noSite = vaiProSite();
+    const id = noSite ? await publicarNoSite(d) : await salvarNoAparelho(d);
+    travar(false);
+    dlg.close();
+    if (noSite) alert('Publicado! Em alguns minutos aparece para todo mundo.');
+    const destino = linkTitulo({ id });
+    if (location.hash === destino) desenhar(); else irPara(destino);
+  } catch (erro) {
+    $('#f-aviso').textContent = (erro && erro.message) || 'Não consegui salvar.';
+    travar(false);
+  }
 });
 $('#f-cancelar').addEventListener('click', () => dlg.close());
+dlg.addEventListener('cancel', e => { if (ocupado) e.preventDefault(); });
+window.addEventListener('beforeunload', e => { if (ocupado) e.preventDefault(); });
 $('#btn-add').addEventListener('click', () => abrirFormulario());
 
 async function apagarTitulo(t) {
-  if (!confirm(`Apagar “${t.titulo}” deste aparelho?`)) return;
-  for (const a of [t.capaId, ...t.episodios.flatMap(e => [e.arquivoId, e.legendaId])]) if (a) await Banco.apagarArquivo(a);
-  await Banco.apagar(t.id);
+  if (ocupado) return;
+  if (!confirm(t.fixo ? `Apagar “${t.titulo}” do site? Ninguém mais vai ver.` : `Apagar “${t.titulo}” deste aparelho?`)) return;
+  if (t.fixo) {
+    ocupado = true;
+    try {
+      extras = await Admin.publicar({
+        mensagem: `Admin: apaga ${t.titulo}`,
+        mudar: ex => {
+          const k = ex.titulos.findIndex(x => x.id === t.id);
+          if (k < 0) return [];
+          const [x] = ex.titulos.splice(k, 1);
+          return [x.capa, ...(x.episodios || []).flatMap(e => [e.arquivo, e.miniatura])].filter(c => c && /^(img|videos)\/extras\//.test(c));
+        }
+      });
+      montarCatalogo();
+    } catch (erro) { ocupado = false; alert(erro.message); return; }
+    ocupado = false;
+  } else {
+    for (const a of [t.capaId, ...t.episodios.flatMap(e => [e.arquivoId, e.legendaId])]) if (a) await Banco.apagarArquivo(a);
+    await Banco.apagar(t.id);
+    await recarregarMeus();
+  }
   for (const k of Object.keys(progresso)) if (k.startsWith(t.id + '/')) delete progresso[k];
   guarda.gravar('jp_progresso', progresso);
-  await recarregarMeus();
   irPara('#/');
 }
 
@@ -616,8 +788,24 @@ window.addEventListener('hashchange', e => {
   entrouPeloApp = !/#\/v\//.test(new URL(e.oldURL).hash) && /#\/v\//.test(new URL(e.newURL).hash);
   if (!location.hash.startsWith('#/v/')) entrouPeloApp = false;
   $('#busca').value = '';
-  if (dlg.open) dlg.close();
+  if (dlg.open && !ocupado) dlg.close();
   desenhar();
 });
-recarregarMeus().then(desenhar);
+
+Admin.ligarJanela(async () => {
+  if (Admin.logado()) {
+    // o admin vê a lista mais nova direto do GitHub, sem esperar o site atualizar
+    try { extras = await Admin.lerExtras(); montarCatalogo(); }
+    catch (erro) { alert(erro.message); }
+  }
+  desenhar();
+});
+
+(async () => {
+  await recarregarMeus();
+  const lista = carregarExtras();
+  const demorou = await Promise.race([lista.then(() => false), new Promise(ok => setTimeout(ok, 2500, true))]);
+  await desenhar();
+  if (demorou) lista.then(() => { if ($('#player').hidden) desenhar(); });
+})();
 })();

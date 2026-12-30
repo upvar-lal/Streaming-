@@ -6,5 +6,5 @@ Streaming da série animada **Amigos de Josef**, criada por Vitor.
 
 ![Amigos de Josef](img/banner.jpg)
 
-São 8 episódios. Também dá para adicionar outras séries e filmes (ficam salvos só no seu navegador).
-Como usar e como colocar novos títulos no site: veja o [LEIA-ME.txt](LEIA-ME.txt).
+São 8 episódios. O administrador pode publicar novas séries, filmes e episódios pelo próprio site.
+Como usar: veja o [LEIA-ME.txt](LEIA-ME.txt).

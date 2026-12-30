@@ -12,7 +12,7 @@
 <link rel="icon" href="img/icone-64.png">
 <link rel="apple-touch-icon" href="img/icone-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="estilo.css">
+<link rel="stylesheet" href="estilo.css?v=2">
 </head>
 <body>
 <header id="topo">
@@ -23,7 +23,8 @@
     <a href="#/filmes" data-aba="filmes">Filmes</a>
   </nav>
   <input id="busca" type="search" placeholder="Buscar…" aria-label="Buscar série, filme ou episódio">
-  <button id="btn-add" class="botao" type="button">＋ Adicionar</button>
+  <button id="btn-add" class="botao" type="button" hidden>＋ Adicionar</button>
+  <button id="btn-admin" class="botao fantasma" type="button">🔒 Admin</button>
 </header>
 
 <main id="tela"></main>
@@ -49,7 +50,9 @@
 <dialog id="formulario">
   <form id="form" novalidate>
     <h2 id="f-cabeca">Adicionar</h2>
-    <p class="nota">O que você adicionar aqui fica salvo <b>só neste aparelho</b>, neste navegador. Não vai para o site.</p>
+    <label id="f-onde">Onde salvar<select name="onde"><option value="site">No site (todo mundo vê)</option><option value="aparelho">Só neste aparelho</option></select></label>
+    <p class="nota" id="f-nota"></p>
+    <div id="f-dados">
     <fieldset class="tipos">
       <legend>O que é?</legend>
       <label><input type="radio" name="tipo" value="filme" checked> Filme</label>
@@ -58,6 +61,7 @@
     <label>Nome<input name="titulo" autocomplete="off" maxlength="120"></label>
     <label>Sobre o que é <small>(opcional)</small><textarea name="descricao" rows="2" maxlength="600"></textarea></label>
     <label>Capa <small>(opcional, uma imagem)</small><input type="file" name="capa" accept="image/*"></label>
+    </div>
     <div id="f-lista"></div>
     <label>Vídeos do aparelho <small>(MP4 ou WebM; numa série, cada arquivo é um episódio)</small><input type="file" name="videos" accept="video/*,.mp4,.webm,.m4v,.mov,.mkv" multiple></label>
     <label>ou links <small>(um por linha: YouTube, Google Drive ou .mp4. Pode escrever “Nome | link”)</small><textarea name="links" rows="3" placeholder="https://…"></textarea></label>
@@ -70,8 +74,32 @@
   </form>
 </dialog>
 
+<dialog id="admin">
+  <form id="a-form" novalidate>
+    <h2>Administrador</h2>
+    <div id="a-novo">
+      <p class="nota">Primeiro acesso neste aparelho. Você precisa da <b>chave do GitHub</b> do dono do site:</p>
+      <ol class="nota">
+        <li><a href="https://github.com/settings/personal-access-tokens/new?name=Admin+JosefPlay&amp;target_name=upvar-lal&amp;expires_in=366&amp;contents=write" target="_blank" rel="noopener">Abra a página da chave no GitHub</a>.</li>
+        <li>Em “Repository access”, escolha “Only select repositories” e marque <b>Streaming-</b>.</li>
+        <li>Toque em “Generate token”, copie a chave e cole aqui.</li>
+      </ol>
+      <label>Chave do GitHub<input type="password" name="token" autocomplete="off" placeholder="github_pat_…"></label>
+    </div>
+    <label>Senha<input type="password" name="senha" autocomplete="off"></label>
+    <label id="a-rep">Repita a senha<input type="password" name="senha2" autocomplete="off"></label>
+    <p id="a-aviso" role="status"></p>
+    <div class="acoes">
+      <button type="button" class="botao fantasma" id="a-trocar">Trocar a chave</button>
+      <button type="button" class="botao fantasma" id="a-cancelar">Cancelar</button>
+      <button type="submit" class="botao">Entrar</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="catalogo.js"></script>
 <script src="legendas.js"></script>
-<script src="app.js"></script>
+<script src="admin.js?v=2"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>
